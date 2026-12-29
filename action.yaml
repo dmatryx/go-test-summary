@@ -18,6 +18,55 @@ inputs:
       All summary output will be collated in the summary
     required: false
     default: "."
+  tidy:
+    description: |-
+      Check that 'go mod tidy' would change nothing (needs Go 1.23+)
+    required: false
+    default: "true"
+  format:
+    description: |-
+      Check that files are gofmt formatted
+    required: false
+    default: "true"
+  vet:
+    description: |-
+      Run go vet
+    required: false
+    default: "true"
+  race:
+    description: |-
+      Run the tests with the race detector (needs cgo)
+    required: false
+    default: "true"
+  govulncheck:
+    description: |-
+      Fail on known vulnerabilities in code you call
+    required: false
+    default: "true"
+  report:
+    description: |-
+      Add a check run with per-test results (needs checks: write)
+    required: false
+    default: "true"
+  reportName:
+    description: |-
+      Name of that check run
+    required: false
+    default: "Go tests"
+  artifactName:
+    description: |-
+      Name for the uploaded results. Must be unique in a workflow run; defaults to test-results-<job>-<matrix index>
+    required: false
+    default: ""
+  retentionDays:
+    description: |-
+      Days to keep the uploaded results
+    required: false
+    default: "30"
+outputs:
+  resultsDirectory:
+    description: Folder holding the JUnit reports, JSON events and coverage profiles
+    value: ${{ steps.run.outputs.resultsDirectory }}
 runs:
   using: composite
   steps:
@@ -29,13 +78,56 @@ runs:
         GOFLAGS: ""
         GOOS: ""
         GOARCH: ""
-      run: go build -C "$GITHUB_ACTION_PATH" -o "$RUNNER_TEMP/go-test-summary" .
+        INPUT_WORKINGDIRECTORY: ${{ inputs.workingDirectory }}
+        INPUT_GOVULNCHECK: ${{ inputs.govulncheck }}
+      run: |
+        bin="$RUNNER_TEMP/go-test-summary-bin"
+        go build -C "$GITHUB_ACTION_PATH" -o "$bin/go-test-summary" .
+        # The tools must be built with at least the Go version of the code under test
+        cd -- "$INPUT_WORKINGDIRECTORY"
+        version="$(go env GOVERSION)"
+        export GOTOOLCHAIN="${version%% *}+auto"
+        go build -C "$GITHUB_ACTION_PATH/tools" -o "$bin/gotestsum" gotest.tools/gotestsum
+        if [ "$INPUT_GOVULNCHECK" = "true" ]; then
+          go build -C "$GITHUB_ACTION_PATH/tools" -o "$bin/govulncheck" golang.org/x/vuln/cmd/govulncheck
+        fi
     - name: run go-test-summary
+      id: run
       shell: bash
       env:
         INPUT_HIDEUNTESTEDPACKAGES: ${{ inputs.hideUntestedPackages }}
         INPUT_TESTDIRECTORIES: ${{ inputs.testDirectories }}
         INPUT_WORKINGDIRECTORY: ${{ inputs.workingDirectory }}
+        INPUT_TIDY: ${{ inputs.tidy }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_VET: ${{ inputs.vet }}
+        INPUT_RACE: ${{ inputs.race }}
+        INPUT_GOVULNCHECK: ${{ inputs.govulncheck }}
       run: |
+        results="$(mktemp -d "$RUNNER_TEMP/go-test-results.XXXXXX")"
+        echo "resultsDirectory=$results" >> "$GITHUB_OUTPUT"
+        export RESULTS_DIRECTORY="$results"
+        export GOTESTSUM_BIN="$RUNNER_TEMP/go-test-summary-bin/gotestsum"
+        export GOVULNCHECK_BIN="$RUNNER_TEMP/go-test-summary-bin/govulncheck"
         cd -- "$INPUT_WORKINGDIRECTORY"
-        "$RUNNER_TEMP/go-test-summary"
+        "$RUNNER_TEMP/go-test-summary-bin/go-test-summary"
+    - name: upload test results
+      if: ${{ !cancelled() && steps.run.outputs.resultsDirectory != '' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifactName || format('test-results-{0}-{1}', github.job, strategy.job-index) }}
+        path: ${{ steps.run.outputs.resultsDirectory }}
+        if-no-files-found: warn
+        retention-days: ${{ inputs.retentionDays }}
+    - name: report test results
+      if: ${{ !cancelled() && inputs.report == 'true' && steps.run.outputs.resultsDirectory != '' }}
+      # Forks and Dependabot get a read-only token: a missing report must not fail the job
+      continue-on-error: true
+      uses: dorny/test-reporter@14de1c42f731ff496d1e7aab59552145f4d84f13 # v3.3.3
+      with:
+        name: ${{ inputs.reportName }}
+        path: ${{ steps.run.outputs.resultsDirectory }}/*/junit.xml
+        reporter: java-junit
+        use-actions-summary: false
+        fail-on-error: false
+        fail-on-empty: false

@@ -1,8 +1,10 @@
 package results
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,8 +67,8 @@ func (t *TestingResults) getModuleName(testDirectories []string) {
 	t.ModuleName = strings.Join(names, ", ")
 }
 
-// cleanDirectories drops blank entries, such as the one left by a trailing newline in the action input
-func cleanDirectories(directories []string) []string {
+// CleanDirectories drops blank entries, such as the one left by a trailing newline in the action input
+func CleanDirectories(directories []string) []string {
 	var cleaned []string
 	for _, directory := range directories {
 		if directory = strings.TrimSpace(directory); directory != "" {
@@ -134,35 +136,90 @@ func (t *PackageResult) enumerateResults() {
 	}
 }
 
-// GetTestResults is currently the function which runs 'go test' and captures the output.  Right now it also then calls
-// the parse of that output *and additionally* re-arranges that output into a more useful format.  The enumeration of
-// results into a more useful format should really be put in a different function...
-func GetTestResults(testDirectories []string) (TestingResults, int) {
+// Options controls how the tests are run
+type Options struct {
+	// Gotestsum is the path to the gotestsum binary
+	Gotestsum string
+	Race      bool
+	// ResultsDirectory receives a JUnit report, the JSON events and a coverage profile for each test directory
+	ResultsDirectory string
+}
+
+var unsafeFileCharacters = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
+
+// resultsName is a readable, unique folder name for a test directory's results
+func resultsName(index int, directory string) string {
+	name := strings.Trim(unsafeFileCharacters.ReplaceAllString(directory, "-"), "-")
+	if name == "" {
+		name = "root"
+	}
+	return fmt.Sprintf("%d-%s", index+1, name)
+}
+
+// runTests runs the tests in directory through gotestsum, which shows progress in the job log and writes the result
+// files. It returns the 'go test -json' events, anything written to stderr, and the exit code
+func runTests(directory, resultsDirectory string, options Options) ([]byte, string, int) {
+	var stderr bytes.Buffer
+	failed := func(err error) ([]byte, string, int) {
+		// The tests never ran (e.g. the directory doesn't exist), which must not count as a pass
+		message := fmt.Sprintf("could not run tests in %q: %v\n", directory, err)
+		print(message)
+		return nil, stderr.String() + message, 1
+	}
+
+	// Absolute, as the command runs from the test directory
+	resultsDirectory, err := filepath.Abs(resultsDirectory)
+	if err != nil {
+		return failed(err)
+	}
+	if err := os.MkdirAll(resultsDirectory, 0755); err != nil {
+		return failed(err)
+	}
+	jsonFile := filepath.Join(resultsDirectory, "test.json")
+	args := []string{"--format", "testname", "--jsonfile", jsonFile, "--junitfile", filepath.Join(resultsDirectory, "junit.xml"), "--"}
+	if options.Race {
+		args = append(args, "-race")
+	}
+	args = append(args, "-count=1", "-cover", "-coverprofile="+filepath.Join(resultsDirectory, "coverage.out"), "./...")
+
+	command := exec.Command(options.Gotestsum, args...)
+	command.Dir = directory
+	command.Stdout = os.Stdout
+	command.Stderr = io.MultiWriter(os.Stderr, &stderr)
+
+	exitCode := 0
+	var exitError *exec.ExitError
+	if err := command.Run(); errors.As(err, &exitError) {
+		exitCode = exitError.ExitCode()
+		println("Tests exited with code error:", exitCode) // ran, but non-zero exit code
+	} else if err != nil {
+		return failed(err)
+	}
+	events, err := os.ReadFile(jsonFile)
+	if err != nil {
+		return failed(err)
+	}
+	return events, stderr.String(), exitCode
+}
+
+// GetTestResults runs the tests in each directory, then parses and re-arranges the output into a more useful format.
+// The enumeration of results into a more useful format should really be put in a different function...
+func GetTestResults(testDirectories []string, options Options) (TestingResults, int) {
 	var testingResults TestingResults
 	var packageResults []PackageResult
 	var exitCode int
 	var output []byte
-	coverageRegexp, _ := regexp.Compile("(?:^|\t)coverage: (.+)\n$")
+	var errorOutput string
+	coverageRegexp := regexp.MustCompile("(?:^|\\t)coverage: (.+)\n$")
 
-	testDirectories = cleanDirectories(testDirectories)
+	testDirectories = CleanDirectories(testDirectories)
 
-	// TODO: Support arguments?
-	for _, directory := range testDirectories {
-		testCommand := exec.Command("go", "test", "-json", "-count=1", "./...", "-cover")
-		testCommand.Dir = directory
-		testOutput, err := testCommand.CombinedOutput()
+	for i, directory := range testDirectories {
+		testOutput, testErrors, testExitCode := runTests(directory, filepath.Join(options.ResultsDirectory, resultsName(i, directory)), options)
 		output = append(output, testOutput...)
-		// It may seem odd to not care about the error output here, but we are trying to capture the test output here - if we fatal error because
-		// the process reported an exit code then we may not correctly interpret the test output.
-
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			exitCode = ee.ExitCode()
-			println("Tests exited with code error:", ee.ExitCode()) // ran, but non-zero exit code
-		} else if err != nil {
-			// 'go test' never ran (e.g. the directory doesn't exist), which must not count as a pass
-			exitCode = 1
-			output = append(output, fmt.Sprintf("could not run tests in %q: %v\n", directory, err)...)
+		errorOutput += testErrors
+		if testExitCode != 0 {
+			exitCode = testExitCode
 		}
 	}
 
@@ -210,6 +267,6 @@ func GetTestResults(testDirectories []string) (TestingResults, int) {
 	}
 	testingResults.getModuleName(testDirectories) // TODO: This should be called automatically when this object is instantiated.
 	testingResults.PackageResults = packageResults
-	testingResults.NonTestOutput = nonTestOutput
+	testingResults.NonTestOutput = strings.TrimSpace(errorOutput + nonTestOutput)
 	return testingResults, exitCode
 }

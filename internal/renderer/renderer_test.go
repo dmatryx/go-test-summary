@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dmatryx/go-test-summary/internal/checks"
 	"github.com/dmatryx/go-test-summary/internal/events"
 	"github.com/dmatryx/go-test-summary/internal/results"
 )
@@ -82,4 +83,18 @@ func TestHugeTableStillFits(t *testing.T) {
 		t.Errorf("summary is %d bytes", len(summary))
 	}
 	assertContains(t, summary, "20000 tests")
+}
+
+func TestFailedChecksShowTheirOutput(t *testing.T) {
+	r := Renderer{Checks: []checks.Result{
+		{Directory: "a", Name: "go vet", Passed: true, Output: "quiet"},
+		{Directory: "b", Name: "gofmt", Output: "bad.go\n"},
+	}}
+
+	output, _ := r.markdown()
+
+	assertContains(t, output, "1 failed check(s)", "<summary>gofmt (b)</summary>", "bad.go")
+	if strings.Contains(output, "quiet") {
+		t.Error("expected no output for a passing check")
+	}
 }

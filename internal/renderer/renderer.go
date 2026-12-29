@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dmatryx/go-test-summary/internal/checks"
 	"github.com/dmatryx/go-test-summary/internal/results"
 )
 
@@ -31,6 +32,7 @@ const (
 type Renderer struct {
 	TestResults          results.TestingResults
 	HideUntestedPackages bool
+	Checks               []checks.Result
 }
 
 func (t *Renderer) testIcon(icon string) string {
@@ -164,6 +166,29 @@ func (t *Renderer) getPackageDetails(level detail) string {
 	return "<table>" + tableBody.String() + "</table>\n"
 }
 
+func (t *Renderer) getChecks(level detail) string {
+	if len(t.Checks) == 0 {
+		return ""
+	}
+	table := "<table><tr><th>Check</th><th>Path</th><th>Result</th></tr>"
+	failures := ""
+	for _, check := range t.Checks {
+		icon := t.testIcon("pass")
+		if !check.Passed {
+			icon = t.testIcon("fail")
+			if level != countsOnly {
+				output := check.Output
+				if level == failureDetail {
+					output = tail(output, trimmedOutputBytes)
+				}
+				failures += "<details><summary>" + html.EscapeString(check.Name+" ("+check.Directory+")") + "</summary>" + codeBlock(output) + "</details>\n"
+			}
+		}
+		table += "<tr><td>" + check.Name + "</td><td><code>" + html.EscapeString(check.Directory) + "</code></td><td>" + icon + "</td></tr>"
+	}
+	return table + "</table>\n\n" + failures + "\n"
+}
+
 func (t *Renderer) getSummaryText() string {
 	total := 0
 	statusTotals := make(map[string]int)
@@ -193,7 +218,16 @@ func (t *Renderer) getSummaryText() string {
 			summaryText += fmt.Sprintf(" -- %d packages with no tests.", skippedQuantity)
 		}
 	}
-	summaryText += "\n"
+	failedChecks := 0
+	for _, check := range t.Checks {
+		if !check.Passed {
+			failedChecks++
+		}
+	}
+	if failedChecks > 0 {
+		summaryText += fmt.Sprintf(" -- %d failed check(s).", failedChecks)
+	}
+	summaryText += "\n\n"
 	return summaryText
 }
 
@@ -222,11 +256,12 @@ func (t *Renderer) build(level detail) string {
 		output += t.Header(3, "`"+t.TestResults.ModuleName+"`")
 	}
 	if level != fullDetail {
-		output += "_Trimmed to fit GitHub's summary size limit. Output of failed packages is in the job log._\n\n"
+		output += "_Trimmed to fit GitHub's summary size limit. Full output is in the job log._\n\n"
 	}
 	output += t.getPreAndPostOutputText(level)
 	output += t.getSummaryText()
 	if level <= countsOnly {
+		output += t.getChecks(level)
 		output += t.getPackageDetails(level)
 	}
 	return output
@@ -245,15 +280,7 @@ func (t *Renderer) markdown() (string, detail) {
 }
 
 func (t *Renderer) Render() {
-	output, level := t.markdown()
-	if level != fullDetail {
-		for _, result := range t.TestResults.PackageResults {
-			if failed(result) {
-				text, _ := packageOutput(result)
-				fmt.Print(text)
-			}
-		}
-	}
+	output, _ := t.markdown()
 	// Output a table of the package results
 	outputFile := os.Getenv("GITHUB_STEP_SUMMARY")
 

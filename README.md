@@ -9,13 +9,61 @@ and rendering the output to provide a nice summary. Injecting that into the $GIT
 an environment variable in GitHub runners).
 If the test errors, the action will return the same exit code (and the output)
 
+## What it runs
+
+For each test directory: `go mod tidy -diff`, `gofmt`, `go vet`, the tests (through
+[`gotestsum`](https://github.com/gotestyourself/gotestsum), with the race detector) and
+[`govulncheck`](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck). Any failure fails the step, after everything has
+run. The JUnit report, JSON events and coverage profile are uploaded as an artifact, and a check run shows per-test
+results.
+
+Everything beyond the tests and summary is not yet in a release.
+
 ## Inputs
 
 | Input | Default | Description |
 | -     | -       | -           |
 | hideUntestedPackages | `false` | Whether to minimise output for packages with no tests |
-| workingDirectory | '.' | Directory where your go.mod file is located |
-| testDirectories | '.' | If you need, you can run tests on newline separated sub-paths |
+| workingDirectory | `.` | Directory to run from |
+| testDirectories | `.` | Newline separated paths to test, relative to workingDirectory |
+| tidy | `true` | Check that `go mod tidy` would change nothing (needs Go 1.23+) |
+| format | `true` | Check gofmt formatting |
+| vet | `true` | Run `go vet` |
+| race | `true` | Run tests with the race detector |
+| govulncheck | `true` | Fail on known vulnerabilities in code you call |
+| report | `true` | Add a check run with per-test results (needs `checks: write`) |
+| reportName | `Go tests` | Name of the check run |
+| artifactName | `test-results-<job>-<matrix index>` | Name of the uploaded artifact. Set it if you use the action twice in a job |
+| retentionDays | `30` | Days to keep the artifact |
+
+### Matrix
+
+To run paths in parallel, with a result for each, pass one path per matrix job. Service containers and private module
+credentials are set up in your workflow, before this action.
+
+```yaml
+permissions:
+  contents: read
+  checks: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [lib, api]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+      - uses: dmatryx/go-test-summary@main
+        with:
+          workingDirectory: ${{ matrix.module }}
+          artifactName: test-results-${{ matrix.module }}
+          reportName: Go tests (${{ matrix.module }})
+```
 
 ## Usage
 
@@ -47,7 +95,7 @@ jobs:
 -      - name: Run Go Test
 -        run: go test ./...
 +      - name: Go Test -> Summary
-+        uses: dmatryx/go-test-summary@v1.1
++        uses: dmatryx/go-test-summary@v1.2
 
       - name: Build
         run: CGO_ENABLED=0 GOOS=linux go build -o my-app-name .
