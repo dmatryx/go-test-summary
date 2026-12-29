@@ -79,6 +79,17 @@ func cleanDirectories(directories []string) []string {
 	return cleaned
 }
 
+// buildOutput returns the compiler output for a failed build
+func buildOutput(allEvents []events.TestEvent, importPath string) []events.TestEvent {
+	var output []events.TestEvent
+	for _, event := range allEvents {
+		if event.Action == "build-output" && event.ImportPath == importPath {
+			output = append(output, event)
+		}
+	}
+	return output
+}
+
 // HasTests will return a boolean reflecting whether the package has tests
 func (t *PackageResult) HasTests() bool {
 	return t.testCount() > 0
@@ -131,7 +142,7 @@ func GetTestResults(testDirectories []string) (TestingResults, int) {
 	var packageResults []PackageResult
 	var exitCode int
 	var output []byte
-	coverageRegexp, _ := regexp.Compile("^coverage: (.+)\n$")
+	coverageRegexp, _ := regexp.Compile("(?:^|\t)coverage: (.+)\n$")
 
 	testDirectories = cleanDirectories(testDirectories)
 
@@ -157,12 +168,18 @@ func GetTestResults(testDirectories []string) (TestingResults, int) {
 
 	allEvents, nonTestOutput := events.ParseTestOutput(string(output))
 
+	reportedBuilds := make(map[string]bool)
+
 	// TODO: Move this loop to a different function
 	for _, event := range allEvents {
 		if event.PackageLevel && event.TestStatusResult {
 			var thisPackageEvents []events.TestEvent
 			var thisPackageLevelEvents []events.TestEvent
 			var coverage string
+			if event.FailedBuild != "" {
+				thisPackageLevelEvents = buildOutput(allEvents, event.FailedBuild)
+				reportedBuilds[event.FailedBuild] = true
+			}
 			for _, eventSubIterator := range allEvents {
 				// Grab package events
 				if eventSubIterator.Package == event.Package && !eventSubIterator.PackageLevel {
@@ -184,6 +201,12 @@ func GetTestResults(testDirectories []string) (TestingResults, int) {
 			packageResults = append(packageResults, packageResult)
 		}
 
+	}
+	// Build output which no package claimed must still be shown somewhere
+	for _, event := range allEvents {
+		if event.Action == "build-output" && !reportedBuilds[event.ImportPath] {
+			nonTestOutput += "\n" + strings.TrimSuffix(event.Output, "\n")
+		}
 	}
 	testingResults.getModuleName(testDirectories) // TODO: This should be called automatically when this object is instantiated.
 	testingResults.PackageResults = packageResults

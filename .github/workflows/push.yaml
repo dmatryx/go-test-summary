@@ -25,4 +25,4 @@ jobs:
         run: CGO_ENABLED=0 GOOS=linux go build -o go-test-summary .
 
       - name: Run go-test-summary
-        run: go run ./main.go
+        uses: ./

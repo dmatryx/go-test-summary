@@ -82,3 +82,25 @@ func TestOnlyBlankDirectoriesTestsWorkingDirectory(t *testing.T) {
 		t.Errorf("exit code = %d, packages = %d, want 0 and 1", exitCode, len(results.PackageResults))
 	}
 }
+
+func TestBuildFailureIsReportedAgainstItsPackage(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeModule(t, ".", "example.com/root")
+	if err := os.WriteFile("broken.go", []byte("package p\n\nfunc F() { missing() }\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	results, exitCode := GetTestResults([]string{"."})
+
+	if exitCode == 0 || len(results.PackageResults) != 1 {
+		t.Fatalf("exit code = %d, packages = %d, want non-zero and 1", exitCode, len(results.PackageResults))
+	}
+	result := results.PackageResults[0]
+	var output string
+	for _, event := range result.PackageLevelEvents {
+		output += event.Output
+	}
+	if result.PackageEvent.Package != "example.com/root" || !strings.Contains(output, "undefined: missing") {
+		t.Errorf("package %q has output %q", result.PackageEvent.Package, output)
+	}
+}
