@@ -30,13 +30,13 @@ jobs:
   test-and-build-app:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         name: Checkout Repo
 
-      - name: Setup Go 1.21.0
-        uses: actions/setup-go@v4
+      - name: Setup Go
+        uses: actions/setup-go@v7
         with:
-          go-version: '^1.21.0'
+          go-version-file: go.mod
 
 -      - name: Run Go Test
 -        run: go test ./...
