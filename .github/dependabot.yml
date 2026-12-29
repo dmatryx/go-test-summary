@@ -22,7 +22,10 @@ updates:
       prefix: "chore"
 
   - package-ecosystem: "gomod"
-    directory: "/"
+    directories:
+      - "/"
+      # Pins the tools the action builds
+      - "/tools"
     schedule:
       interval: "daily"
     allow:

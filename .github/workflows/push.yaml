@@ -3,8 +3,8 @@ name: on-push-build-test-and-run-application
 on: push
 
 permissions:
-  id-token: write
   contents: read
+  checks: write
 
 jobs:
   build-test-and-run-app:
@@ -26,3 +26,47 @@ jobs:
 
       - name: Run go-test-summary
         uses: ./
+
+  # Runs the action against small modules, checking that it passes and fails when it should
+  action:
+    name: Action (${{ matrix.fixture }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - fixture: passing
+            expect: success
+          - fixture: failing-test
+            expect: failure
+          - fixture: build-error
+            expect: failure
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Run go-test-summary
+        id: summary
+        continue-on-error: true
+        uses: ./
+        with:
+          workingDirectory: testdata/${{ matrix.fixture }}
+          artifactName: fixture-${{ matrix.fixture }}
+          report: "false"
+
+      - name: Check the outcome
+        env:
+          OUTCOME: ${{ steps.summary.outcome }}
+          EXPECTED: ${{ matrix.expect }}
+        run: test "$OUTCOME" = "$EXPECTED"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: fixture-${{ matrix.fixture }}
+          path: ${{ runner.temp }}/downloaded
+
+      - name: Check the artifact
+        run: test -s "$RUNNER_TEMP/downloaded/1-root/junit.xml"
