@@ -63,7 +63,22 @@ jobs:
           EXPECTED: ${{ matrix.expect }}
         run: test "$OUTCOME" = "$EXPECTED"
 
-      - uses: actions/download-artifact@v8
+      # A just-uploaded artifact is occasionally not found yet, so allow one more attempt
+      - name: Download the artifact
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: fixture-${{ matrix.fixture }}
+          path: ${{ runner.temp }}/downloaded
+
+      - name: Wait before retrying the download
+        if: steps.download.outcome == 'failure'
+        run: sleep 15
+
+      - name: Retry the download
+        if: steps.download.outcome == 'failure'
+        uses: actions/download-artifact@v8
         with:
           name: fixture-${{ matrix.fixture }}
           path: ${{ runner.temp }}/downloaded
