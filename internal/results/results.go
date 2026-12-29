@@ -2,9 +2,12 @@ package results
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/dmatryx/go-test-summary/internal/events"
@@ -32,12 +35,48 @@ type TestResult struct {
 	Subtests         TestDetails
 }
 
-// getModuleName inspects the 'go.mod' file to establish what is being tested via regex match
-func (t *TestingResults) getModuleName() {
-	file, _ := os.ReadFile("./go.mod")
-	re := regexp.MustCompile("module ([-a-zA-Z/.]+)")
-	matches := re.FindStringSubmatch(string(file))
-	t.ModuleName = matches[1]
+var moduleRegexp = regexp.MustCompile(`(?m)^module\s+"?([^\s"]+)`)
+
+// readModuleName returns the module declared by the 'go.mod' file in directory, or "" if there isn't one
+func readModuleName(directory string) string {
+	file, err := os.ReadFile(filepath.Join(directory, "go.mod"))
+	if err != nil {
+		return ""
+	}
+	matches := moduleRegexp.FindStringSubmatch(string(file))
+	if matches == nil {
+		return ""
+	}
+	return matches[1]
+}
+
+// getModuleName establishes what is being tested: the module in the working directory, otherwise the modules in the
+// test directories
+func (t *TestingResults) getModuleName(testDirectories []string) {
+	if t.ModuleName = readModuleName("."); t.ModuleName != "" {
+		return
+	}
+	var names []string
+	for _, directory := range testDirectories {
+		if name := readModuleName(directory); name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	t.ModuleName = strings.Join(names, ", ")
+}
+
+// cleanDirectories drops blank entries, such as the one left by a trailing newline in the action input
+func cleanDirectories(directories []string) []string {
+	var cleaned []string
+	for _, directory := range directories {
+		if directory = strings.TrimSpace(directory); directory != "" {
+			cleaned = append(cleaned, directory)
+		}
+	}
+	if len(cleaned) == 0 {
+		return []string{"."}
+	}
+	return cleaned
 }
 
 // HasTests will return a boolean reflecting whether the package has tests
@@ -94,6 +133,8 @@ func GetTestResults(testDirectories []string) (TestingResults, int) {
 	var output []byte
 	coverageRegexp, _ := regexp.Compile("^coverage: (.+)\n$")
 
+	testDirectories = cleanDirectories(testDirectories)
+
 	// TODO: Support arguments?
 	for _, directory := range testDirectories {
 		testCommand := exec.Command("go", "test", "-json", "-count=1", "./...", "-cover")
@@ -107,6 +148,10 @@ func GetTestResults(testDirectories []string) (TestingResults, int) {
 		if errors.As(err, &ee) {
 			exitCode = ee.ExitCode()
 			println("Tests exited with code error:", ee.ExitCode()) // ran, but non-zero exit code
+		} else if err != nil {
+			// 'go test' never ran (e.g. the directory doesn't exist), which must not count as a pass
+			exitCode = 1
+			output = append(output, fmt.Sprintf("could not run tests in %q: %v\n", directory, err)...)
 		}
 	}
 
@@ -140,7 +185,7 @@ func GetTestResults(testDirectories []string) (TestingResults, int) {
 		}
 
 	}
-	testingResults.getModuleName() // TODO: This should be called automatically when this object is instantiated.
+	testingResults.getModuleName(testDirectories) // TODO: This should be called automatically when this object is instantiated.
 	testingResults.PackageResults = packageResults
 	testingResults.NonTestOutput = nonTestOutput
 	return testingResults, exitCode
