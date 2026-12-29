@@ -23,7 +23,7 @@ func main() {
 
 	testResults, exitCode := results.GetTestResults(testDirectories)
 	// Establish the renderer with test results, and have it output
-	markdownRenderer := renderer.Renderer{testResults, hideUntestedPackages}
+	markdownRenderer := renderer.Renderer{TestResults: testResults, HideUntestedPackages: hideUntestedPackages}
 	markdownRenderer.Render()
 
 	os.Exit(exitCode)

@@ -2,6 +2,7 @@ package events
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 )
@@ -13,6 +14,9 @@ type TestEvent struct {
 	Test    string
 	Elapsed float64
 	Output  string
+	// ImportPath identifies build events, and FailedBuild links a failed package to them
+	ImportPath  string
+	FailedBuild string
 
 	Subtest          bool
 	PackageLevel     bool
@@ -36,6 +40,7 @@ func ParseTestOutput(output string) ([]TestEvent, string) {
 			if err != nil {
 				nonTestOutput = append(nonTestOutput, line)
 				println(line)
+				continue
 			}
 			if event.Test == "" {
 				event.PackageLevel = true
@@ -46,11 +51,8 @@ func ParseTestOutput(output string) ([]TestEvent, string) {
 			if strings.Contains(event.Test, "/") {
 				event.Subtest = true
 			}
-			for _, result := range TestStatusResults {
-				if strings.Contains(event.Action, result) {
-					event.TestStatusResult = true
-				}
-			}
+			// Exact match only: "build-fail" is not a test result
+			event.TestStatusResult = slices.Contains(TestStatusResults, event.Action)
 			events = append(events, event)
 		}
 	}

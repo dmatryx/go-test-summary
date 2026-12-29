@@ -21,11 +21,21 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: build go-test-summary
+      shell: bash
+      env:
+        # Build for the runner, whatever the calling workflow has set, downloading a newer Go if needed
+        GOTOOLCHAIN: auto
+        GOFLAGS: ""
+        GOOS: ""
+        GOARCH: ""
+      run: go build -C "$GITHUB_ACTION_PATH" -o "$RUNNER_TEMP/go-test-summary" .
     - name: run go-test-summary
       shell: bash
       env:
         INPUT_HIDEUNTESTEDPACKAGES: ${{ inputs.hideUntestedPackages }}
         INPUT_TESTDIRECTORIES: ${{ inputs.testDirectories }}
-      run:  |
-        cd ${{ inputs.workingDirectory }}
-        ${{ github.action_path }}/dist/go-test-summary
+        INPUT_WORKINGDIRECTORY: ${{ inputs.workingDirectory }}
+      run: |
+        cd -- "$INPUT_WORKINGDIRECTORY"
+        "$RUNNER_TEMP/go-test-summary"
