@@ -17,8 +17,6 @@ For each test directory: `go mod tidy -diff`, `gofmt`, `go vet`, the tests (thro
 run. The JUnit report, JSON events and coverage profile are uploaded as an artifact, and a check run shows per-test
 results.
 
-Everything beyond the tests and summary is not yet in a release.
-
 ## Inputs
 
 | Input | Default | Description |
@@ -58,7 +56,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: ${{ matrix.module }}/go.mod
-      - uses: dmatryx/go-test-summary@main
+      - uses: dmatryx/go-test-summary@v2
         with:
           workingDirectory: ${{ matrix.module }}
           artifactName: test-results-${{ matrix.module }}
@@ -95,7 +93,7 @@ jobs:
 -      - name: Run Go Test
 -        run: go test ./...
 +      - name: Go Test -> Summary
-+        uses: dmatryx/go-test-summary@v1.2
++        uses: dmatryx/go-test-summary@v2
 
       - name: Build
         run: CGO_ENABLED=0 GOOS=linux go build -o my-app-name .
@@ -142,6 +140,12 @@ to your issue immediately.
 ### Releases
 
 The action builds from source when it runs, so a release is a standard GitHub release tagged from `main`.
+
+The usage examples point at the `v2` tag, which doesn't move by itself. After publishing a `v2.x.y` release, move it:
+
+```bash
+git fetch --tags && git tag -f v2 v2.x.y && git push -f origin v2
+```
 
 ### Random other references
 > * https://full-stack.blend.com/how-we-write-github-actions-in-go.html#fn:8
