@@ -166,7 +166,9 @@ func (t *Renderer) Header(headerLevel int, headerText string) string {
 
 func (t *Renderer) Render() {
 	output := t.Header(2, t.testIcon("results")+" Test summary")
-	output += t.Header(3, "`"+t.TestResults.ModuleName+"`")
+	if t.TestResults.ModuleName != "" {
+		output += t.Header(3, "`"+t.TestResults.ModuleName+"`")
+	}
 	output += t.getPreAndPostOutputText()
 	output += t.getSummaryText()
 	output += t.getPackageDetails()
